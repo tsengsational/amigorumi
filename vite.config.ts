@@ -5,12 +5,12 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   optimizeDeps: {
-    exclude: ['@react-three/drei', '@react-three/fiber'],
     include: [
       'use-sync-external-store/shim/with-selector.js',
       'use-sync-external-store',
       'three',
-      'zustand'
+      'zustand',
+      'scheduler'
     ]
   }
 })
