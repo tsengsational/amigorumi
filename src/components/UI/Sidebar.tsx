@@ -1,20 +1,26 @@
 import { useAmigorumiStore } from '../../store/useAmigorumiStore';
+import type { SnapDirection } from '../../store/useAmigorumiStore';
 
 export default function Sidebar() {
     const {
         addObject,
         clearScene,
         selectedObjectIds,
+        sceneObjects,
         mergeSelected,
         generatePattern,
         generatedPattern,
         transformMode,
-        setTransformMode
+        setTransformMode,
+        snapEnabled,
+        toggleSnap,
+        snapTo
     } = useAmigorumiStore();
     const canMerge = selectedObjectIds.length >= 2;
     const hasObjects = selectedObjectIds.length > 0;
+    const canSnap = selectedObjectIds.length >= 1 && sceneObjects.length >= 2;
 
-    const handleAddPrimitive = (type: 'sphere' | 'halfSphere' | 'cylinder' | 'cone' | 'cube' | 'torus' | 'capsule') => {
+    const handleAddPrimitive = (type: 'sphere' | 'halfSphere' | 'cylinder' | 'cone' | 'cube' | 'torus' | 'capsule' | 'egg' | 'teardrop') => {
         addObject({
             id: crypto.randomUUID(),
             type,
@@ -81,6 +87,25 @@ export default function Sidebar() {
                     </div>
                 </div>
 
+                {/* Building Blocks Library */}
+                <div className="space-y-4">
+                    <h2 className="text-sm font-semibold text-stone-700 uppercase tracking-wider">Building Blocks</h2>
+                    <div className="grid grid-cols-2 gap-2">
+                        <button
+                            onClick={() => handleAddPrimitive('egg')}
+                            className="px-3 py-2 bg-white border border-stone-200 rounded-md text-sm font-medium hover:border-blue-400 hover:text-blue-600 transition-colors"
+                        >
+                            🥚 Egg
+                        </button>
+                        <button
+                            onClick={() => handleAddPrimitive('teardrop')}
+                            className="px-3 py-2 bg-white border border-stone-200 rounded-md text-sm font-medium hover:border-blue-400 hover:text-blue-600 transition-colors"
+                        >
+                            💧 Teardrop
+                        </button>
+                    </div>
+                </div>
+
                 <div className="space-y-4">
                     <h2 className="text-sm font-semibold text-stone-700 uppercase tracking-wider">Transform Controls</h2>
                     <div className="flex bg-stone-200 p-0.5 rounded-md">
@@ -111,6 +136,40 @@ export default function Sidebar() {
                         >
                             Scale
                         </button>
+                    </div>
+                </div>
+
+                {/* Snap & Quick Attach */}
+                <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-semibold text-stone-700 uppercase tracking-wider">Snap & Attach</h2>
+                        <button
+                            onClick={toggleSnap}
+                            className={`px-2.5 py-1 text-xs font-medium rounded-full transition-colors ${snapEnabled
+                                ? 'bg-orange-100 text-orange-700 border border-orange-300'
+                                : 'bg-stone-100 text-stone-500 border border-stone-200'
+                                }`}
+                        >
+                            {snapEnabled ? 'Snap ON' : 'Snap OFF'}
+                        </button>
+                    </div>
+                    <p className="text-xs text-stone-400">
+                        Select an object, then attach it to another:
+                    </p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                        {(['top', 'bottom', 'left', 'right', 'front', 'behind'] as SnapDirection[]).map((dir) => (
+                            <button
+                                key={dir}
+                                onClick={() => snapTo(dir)}
+                                disabled={!canSnap}
+                                className={`px-2 py-1.5 text-xs font-medium rounded border transition-colors ${canSnap
+                                    ? 'bg-white border-stone-200 hover:border-blue-400 hover:text-blue-600'
+                                    : 'bg-stone-100 border-stone-100 text-stone-300 cursor-not-allowed'
+                                    }`}
+                            >
+                                {dir.charAt(0).toUpperCase() + dir.slice(1)}
+                            </button>
+                        ))}
                     </div>
                 </div>
 

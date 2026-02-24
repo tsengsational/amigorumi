@@ -1,8 +1,14 @@
 import { create } from 'zustand';
-import { BufferGeometry, SphereGeometry, CylinderGeometry, ConeGeometry, BoxGeometry, TorusGeometry, CapsuleGeometry, Matrix4, Quaternion, Vector3, Euler } from 'three';
+import {
+  BufferGeometry, SphereGeometry, CylinderGeometry, ConeGeometry,
+  BoxGeometry, TorusGeometry, CapsuleGeometry, CircleGeometry,
+  LatheGeometry,
+  Matrix4, Quaternion, Vector3, Vector2, Euler
+} from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { unionObjects } from '../utils/booleanEngine';
 
-export type PrimitiveType = 'sphere' | 'halfSphere' | 'cylinder' | 'cone' | 'cube' | 'torus' | 'capsule' | 'merged';
+export type PrimitiveType = 'sphere' | 'halfSphere' | 'cylinder' | 'cone' | 'cube' | 'torus' | 'capsule' | 'egg' | 'teardrop' | 'merged';
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 
 export interface SceneObject {
@@ -14,11 +20,14 @@ export interface SceneObject {
   geometry?: BufferGeometry;
 }
 
+export type SnapDirection = 'top' | 'bottom' | 'left' | 'right' | 'front' | 'behind';
+
 interface AmigorumiStore {
   sceneObjects: SceneObject[];
   selectedObjectIds: string[];
   generatedPattern: string;
   transformMode: TransformMode;
+  snapEnabled: boolean;
 
   // Actions
   addObject: (obj: SceneObject) => void;
@@ -28,6 +37,8 @@ interface AmigorumiStore {
   clearSelection: () => void;
   setGeneratedPattern: (pattern: string) => void;
   setTransformMode: (mode: TransformMode) => void;
+  toggleSnap: () => void;
+  snapTo: (direction: SnapDirection) => void;
   clearScene: () => void;
   mergeSelected: () => Promise<void>;
   generatePattern: () => Promise<void>;
@@ -43,7 +54,10 @@ function getObjectGeometry(obj: SceneObject): BufferGeometry | null {
   } else if (obj.type === 'sphere') {
     geom = new SphereGeometry(0.5, 32, 32);
   } else if (obj.type === 'halfSphere') {
-    geom = new SphereGeometry(0.5, 32, 32, 0, Math.PI * 2, 0, Math.PI / 2);
+    const dome = new SphereGeometry(0.5, 32, 32, 0, Math.PI * 2, 0, Math.PI / 2);
+    const cap = new CircleGeometry(0.5, 32);
+    cap.rotateX(Math.PI / 2); // face downward to close the bottom
+    geom = mergeGeometries([dome, cap])!;
   } else if (obj.type === 'cylinder') {
     geom = new CylinderGeometry(0.5, 0.5, 1, 32);
   } else if (obj.type === 'cone') {
@@ -54,6 +68,27 @@ function getObjectGeometry(obj: SceneObject): BufferGeometry | null {
     geom = new TorusGeometry(0.35, 0.15, 16, 32);
   } else if (obj.type === 'capsule') {
     geom = new CapsuleGeometry(0.3, 0.6, 16, 32);
+  } else if (obj.type === 'egg') {
+    const points = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20;
+      const angle = t * Math.PI;
+      const x = Math.sin(angle) * (0.5 + 0.1 * Math.cos(angle)); // Egg shape factor
+      const y = -Math.cos(angle) * 0.7;
+      points.push(new Vector2(x, y));
+    }
+    geom = new LatheGeometry(points, 32);
+  } else if (obj.type === 'teardrop') {
+    const points = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20;
+      const angle = t * Math.PI;
+      const s = Math.sin(angle);
+      const x = s * Math.pow(Math.cos(angle / 2), 3) * 0.6; // Teardrop curve
+      const y = -Math.cos(angle) * 0.8;
+      points.push(new Vector2(x, y));
+    }
+    geom = new LatheGeometry(points, 32);
   } else {
     return null;
   }
@@ -67,11 +102,28 @@ function getObjectGeometry(obj: SceneObject): BufferGeometry | null {
   return geom;
 }
 
+// Returns the half-extents [hx, hy, hz] for a primitive at scale [1,1,1]
+function getHalfExtents(type: PrimitiveType): [number, number, number] {
+  switch (type) {
+    case 'sphere': return [0.5, 0.5, 0.5];
+    case 'halfSphere': return [0.5, 0.5, 0.5];
+    case 'cylinder': return [0.5, 0.5, 0.5];
+    case 'cone': return [0.5, 0.5, 0.5];
+    case 'cube': return [0.5, 0.5, 0.5];
+    case 'torus': return [0.5, 0.15, 0.5];
+    case 'capsule': return [0.3, 0.6, 0.3];
+    case 'egg': return [0.4, 0.7, 0.4];
+    case 'teardrop': return [0.3, 0.8, 0.3];
+    default: return [0.5, 0.5, 0.5];
+  }
+}
+
 export const useAmigorumiStore = create<AmigorumiStore>((set, get) => ({
   sceneObjects: [],
   selectedObjectIds: [],
   generatedPattern: '',
   transformMode: 'translate',
+  snapEnabled: true,
 
   addObject: (obj) => set((state) => ({
     sceneObjects: [...state.sceneObjects, obj],
@@ -107,7 +159,50 @@ export const useAmigorumiStore = create<AmigorumiStore>((set, get) => ({
 
   setTransformMode: (mode) => set({ transformMode: mode }),
 
-  clearScene: () => set({ sceneObjects: [], selectedObjectIds: [], generatedPattern: '', transformMode: 'translate' }),
+  toggleSnap: () => set((state) => ({ snapEnabled: !state.snapEnabled })),
+
+  // Quick-attach: positions the FIRST selected object relative to the SECOND
+  // If only one is selected, it snaps relative to the nearest unselected object.
+  snapTo: (direction) => {
+    const { sceneObjects, selectedObjectIds } = get();
+    if (selectedObjectIds.length < 1) return;
+
+    // "Moving" object is the last selected
+    const movingId = selectedObjectIds[selectedObjectIds.length - 1];
+    const moving = sceneObjects.find(o => o.id === movingId);
+    if (!moving) return;
+
+    // "Anchor" is the first selected (if 2+), otherwise the first unselected object
+    let anchor: SceneObject | undefined;
+    if (selectedObjectIds.length >= 2) {
+      anchor = sceneObjects.find(o => o.id === selectedObjectIds[0]);
+    } else {
+      anchor = sceneObjects.find(o => o.id !== movingId);
+    }
+    if (!anchor) return;
+
+    const aExt = getHalfExtents(anchor.type).map((v, i) => v * anchor!.scale[i]) as [number, number, number];
+    const mExt = getHalfExtents(moving.type).map((v, i) => v * moving.scale[i]) as [number, number, number];
+
+    const newPos: [number, number, number] = [...anchor.position];
+
+    switch (direction) {
+      case 'top': newPos[1] = anchor.position[1] + aExt[1] + mExt[1]; break;
+      case 'bottom': newPos[1] = anchor.position[1] - aExt[1] - mExt[1]; break;
+      case 'left': newPos[0] = anchor.position[0] - aExt[0] - mExt[0]; break;
+      case 'right': newPos[0] = anchor.position[0] + aExt[0] + mExt[0]; break;
+      case 'front': newPos[2] = anchor.position[2] + aExt[2] + mExt[2]; break;
+      case 'behind': newPos[2] = anchor.position[2] - aExt[2] - mExt[2]; break;
+    }
+
+    set((state) => ({
+      sceneObjects: state.sceneObjects.map(o =>
+        o.id === movingId ? { ...o, position: newPos } : o
+      )
+    }));
+  },
+
+  clearScene: () => set({ sceneObjects: [], selectedObjectIds: [], generatedPattern: '', transformMode: 'translate', snapEnabled: true }),
 
   mergeSelected: async () => {
     const { sceneObjects, selectedObjectIds } = get();
